@@ -80,12 +80,18 @@ pub fn exec_real(step: Step) -> Exec needs { std.sys.Process } {
         std.sys.Process.run(cmd)?
     } catch {
         std.sys.Nonzero { output } => output
-        std.sys.IoError { .. } => std.sys.Output {
-            status: std.sys.Exit.Code(127)
-            stdout: ""
-            stderr: "could not run ${step.command}"
-            timed_out: false
-            elapsed_ms: 0
+        std.sys.IoError { kind, .. } => {
+            let timed_out: bool = match kind {
+                std.sys.IoKind.TimedOut => true
+                _ => false
+            }
+            std.sys.Output {
+                status: if timed_out { std.sys.Exit.Signal { number: 9 } } else { std.sys.Exit.Code(127) }
+                stdout: ""
+                stderr: if timed_out { "timed out after ${step.timeout_ms} ms" } else { "could not run ${step.command}" }
+                timed_out: timed_out
+                elapsed_ms: if timed_out { step.timeout_ms } else { 0 }
+            }
         }
     }
     Exec {

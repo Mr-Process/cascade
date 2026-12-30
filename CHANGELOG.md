@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-30
+
+### Fixed
+
+- A step whose child hits `timeout_ms` is now logged as `status: timeout` with `timed_out: true`. Blood reports a killed child as `IoError.TimedOut`; `exec_real` had mapped every IoError to `status: failed` / "could not run", so the timeout status never appeared on the real path.
+
 ## [0.2.0] - 2026-12-30
 
 ### Added
