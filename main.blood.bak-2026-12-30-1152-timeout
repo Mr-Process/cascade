@@ -1,0 +1,202 @@
+// Copyright (c) 2026 NovaTerra Ventures LLC
+// SPDX-License-Identifier: MIT
+
+/// `blood-task-runner` (cascade): run a multi-step task, retry failed steps,
+/// and record every attempt in a JSONL step log.
+namespace blood_task_runner
+
+/// One step of a task: a command and how many times it may be retried.
+@derive(std.Json)
+pub struct Step {
+    name: str
+    command: str
+    @std.Json(default: true) args: Vec<str>
+    @std.Json(default: true) retries: u64
+    @std.Json(default: true) timeout_ms: u64
+}
+
+/// A task file: a name and its ordered steps.
+@derive(std.Json)
+pub struct Task {
+    name: str
+    steps: Vec<Step>
+}
+
+/// What one execution of a step produced.
+pub struct Exec {
+    exit_code: i64
+    stdout: str
+    stderr: str
+    elapsed_ms: u64
+}
+
+/// One line of the step log.
+@derive(std.Json)
+pub struct StepLogRecord {
+    task: str
+    step: str
+    attempt: u64
+    max_attempts: u64
+    status: str
+    exit_code: i64
+    elapsed_ms: u64
+    stdout: str
+    stderr: str
+}
+
+/// Outcome of running a whole task.
+pub struct RunResult {
+    ok: bool
+    log: Vec<StepLogRecord>
+}
+
+/// Parse a task from its JSON text.
+pub fn parse_task(text: str) -> Task fails { std.json.Bad } {
+    std.json.decode<Task>(text)?
+}
+
+/// The JSONL text of a step log.
+pub fn log_text(log: Vec<StepLogRecord>) -> str {
+    let out: str = ""
+    for r in log {
+        out = "${out}${std.json.encode(r)}\n"
+    }
+    out
+}
+
+/// Run a step's command for real through the process layer. Never fails:
+/// a missing program or a non-zero exit becomes an `Exec` with that code.
+pub fn exec_real(step: Step) -> Exec needs { std.sys.Process } {
+    let cmd = std.sys.command(step.command.clone())
+    for a in step.args {
+        std.sys.arg(mut cmd, a.clone())
+    }
+    if step.timeout_ms > 0 {
+        cmd.timeout_ns = step.timeout_ms * 1_000_000
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.Nonzero { output } => output
+        std.sys.IoError { .. } => std.sys.Output {
+            status: std.sys.Exit.Code(127)
+            stdout: ""
+            stderr: "could not run ${step.command}"
+            timed_out: false
+            elapsed_ms: 0
+        }
+    }
+    Exec {
+        exit_code: exit_code_of(out.status)
+        stdout: out.stdout.clone()
+        stderr: out.stderr.clone()
+        elapsed_ms: out.elapsed_ms
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i64 {
+    match status {
+        .Code(c) => c.to_i64()
+        _ => -1
+    }
+}
+
+/// Run every step in order, up to `retries + 1` attempts per step,
+/// appending every attempt to the step log. A step that still fails after its
+/// retries stops the task; later steps are logged as skipped.
+pub fn run_task(task: Task, exec: |Step| -> Exec) -> RunResult {
+    let log: Vec<StepLogRecord> = Vec.new()
+    let ok: bool = true
+    for step in task.steps {
+        if !ok {
+            log.push(StepLogRecord {
+                task: task.name.clone()
+                step: step.name.clone()
+                attempt: 0
+                max_attempts: step.retries + 1
+                status: "skipped".clone()
+                exit_code: 0
+                elapsed_ms: 0
+                stdout: ""
+                stderr: ""
+            })
+            continue
+        }
+        let max_attempts = step.retries + 1
+        let attempt: u64 = 1
+        let step_ok: bool = false
+        while attempt <= max_attempts && !step_ok {
+            let r = exec(step)
+            step_ok = r.exit_code == 0
+            log.push(StepLogRecord {
+                task: task.name.clone()
+                step: step.name.clone()
+                attempt: attempt
+                max_attempts: max_attempts
+                status: if step_ok { "ok".clone() } else { "failed".clone() }
+                exit_code: r.exit_code
+                elapsed_ms: r.elapsed_ms
+                stdout: r.stdout.clone()
+                stderr: r.stderr.clone()
+            })
+            attempt = attempt + 1
+        }
+        ok = step_ok
+    }
+    RunResult { ok: ok, log: log }
+}
+
+test "parse_task reads a task with defaults for args, retries and timeout" {
+    let task = parse_task(r#"{"name":"demo","steps":[{"name":"a","command":"/bin/echo"},{"name":"b","command":"/bin/true","args":["x"],"retries":2,"timeout_ms":500}]}"#)?
+    assert task.name == "demo"
+    assert task.steps.len() == 2
+    assert task.steps[0].retries == 0
+    assert task.steps[1].retries == 2
+    assert task.steps[1].args.len() == 1
+}
+
+test "a failing step is retried until it succeeds" {
+    let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x","retries":2}]}"#)?
+    let calls: Vec<u64> = Vec.new()
+    let res = run_task(task, |step| {
+        calls.push(calls.len() + 1)
+        Exec { exit_code: if calls.len() == 1 { 7 } else { 0 }, stdout: "", stderr: "", elapsed_ms: 3 }
+    })
+    assert res.ok
+    assert res.log.len() == 2
+    assert res.log[0].status == "failed"
+    assert res.log[0].exit_code == 7
+    assert res.log[1].status == "ok"
+    assert res.log[1].attempt == 2
+    assert res.log[1].max_attempts == 3
+}
+
+test "exhausted retries fail the task and skip the remaining steps" {
+    let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x","retries":1},{"name":"b","command":"y"}]}"#)?
+    let res = run_task(task, |step| Exec { exit_code: 2, stdout: "", stderr: "boom", elapsed_ms: 1 })
+    assert !res.ok
+    assert res.log.len() == 3
+    assert res.log[0].attempt == 1
+    assert res.log[1].attempt == 2
+    assert res.log[2].step == "b"
+    assert res.log[2].status == "skipped"
+}
+
+test "all steps succeed in order and log one record each" {
+    let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x"},{"name":"b","command":"y"}]}"#)?
+    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0 })
+    assert res.ok
+    assert res.log.len() == 2
+    assert res.log[0].step == "a"
+    assert res.log[1].step == "b"
+    assert res.log[0].status == "ok"
+}
+
+test "the step log round-trips as JSONL" {
+    let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x"}]}"#)?
+    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0 })
+    let text = log_text(res.log)
+    assert text.contains("\"step\":\"a\"")
+    assert text.contains("\"status\":\"ok\"")
+    assert std.text.lines(text).len() == 1
+}

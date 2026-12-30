@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-30
+
+### Added
+
+- Step timeout is now surfaced: `Exec.timed_out` and a `timeout` status in the step log (with `timed_out` on each record); a timed-out step is retried like any failed step.
+- `run_task` marks a step `timeout` instead of `failed` when the command hit its `timeout_ms`.
+- Test: a timed-out step is logged as `timeout` and retried to success (6 passed / 0 failed).
+
 ## [0.1.0] - 2026-12-30
 
 ### Added

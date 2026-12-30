@@ -28,6 +28,7 @@ pub struct Exec {
     stdout: str
     stderr: str
     elapsed_ms: u64
+    timed_out: bool
 }
 
 /// One line of the step log.
@@ -40,6 +41,7 @@ pub struct StepLogRecord {
     status: str
     exit_code: i64
     elapsed_ms: u64
+    @std.Json(default: true) timed_out: bool
     stdout: str
     stderr: str
 }
@@ -91,6 +93,7 @@ pub fn exec_real(step: Step) -> Exec needs { std.sys.Process } {
         stdout: out.stdout.clone()
         stderr: out.stderr.clone()
         elapsed_ms: out.elapsed_ms
+        timed_out: out.timed_out
     }
 }
 
@@ -117,6 +120,7 @@ pub fn run_task(task: Task, exec: |Step| -> Exec) -> RunResult {
                 status: "skipped".clone()
                 exit_code: 0
                 elapsed_ms: 0
+                timed_out: false
                 stdout: ""
                 stderr: ""
             })
@@ -133,8 +137,9 @@ pub fn run_task(task: Task, exec: |Step| -> Exec) -> RunResult {
                 step: step.name.clone()
                 attempt: attempt
                 max_attempts: max_attempts
-                status: if step_ok { "ok".clone() } else { "failed".clone() }
+                status: if step_ok { "ok".clone() } else if r.timed_out { "timeout".clone() } else { "failed".clone() }
                 exit_code: r.exit_code
+                timed_out: r.timed_out
                 elapsed_ms: r.elapsed_ms
                 stdout: r.stdout.clone()
                 stderr: r.stderr.clone()
@@ -160,7 +165,7 @@ test "a failing step is retried until it succeeds" {
     let calls: Vec<u64> = Vec.new()
     let res = run_task(task, |step| {
         calls.push(calls.len() + 1)
-        Exec { exit_code: if calls.len() == 1 { 7 } else { 0 }, stdout: "", stderr: "", elapsed_ms: 3 }
+        Exec { exit_code: if calls.len() == 1 { 7 } else { 0 }, stdout: "", stderr: "", elapsed_ms: 3, timed_out: false }
     })
     assert res.ok
     assert res.log.len() == 2
@@ -173,7 +178,7 @@ test "a failing step is retried until it succeeds" {
 
 test "exhausted retries fail the task and skip the remaining steps" {
     let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x","retries":1},{"name":"b","command":"y"}]}"#)?
-    let res = run_task(task, |step| Exec { exit_code: 2, stdout: "", stderr: "boom", elapsed_ms: 1 })
+    let res = run_task(task, |step| Exec { exit_code: 2, stdout: "", stderr: "boom", elapsed_ms: 1, timed_out: false })
     assert !res.ok
     assert res.log.len() == 3
     assert res.log[0].attempt == 1
@@ -184,7 +189,7 @@ test "exhausted retries fail the task and skip the remaining steps" {
 
 test "all steps succeed in order and log one record each" {
     let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x"},{"name":"b","command":"y"}]}"#)?
-    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0 })
+    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0, timed_out: false })
     assert res.ok
     assert res.log.len() == 2
     assert res.log[0].step == "a"
@@ -194,9 +199,27 @@ test "all steps succeed in order and log one record each" {
 
 test "the step log round-trips as JSONL" {
     let task = parse_task(r#"{"name":"t","steps":[{"name":"a","command":"x"}]}"#)?
-    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0 })
+    let res = run_task(task, |step| Exec { exit_code: 0, stdout: "", stderr: "", elapsed_ms: 0, timed_out: false })
     let text = log_text(res.log)
     assert text.contains("\"step\":\"a\"")
     assert text.contains("\"status\":\"ok\"")
     assert std.text.lines(text).len() == 1
+}
+
+test "a timed-out step is logged as timeout and retried" {
+    let task = parse_task(r#"{"name":"t","steps":[{"name":"slow","command":"sleep","retries":1}]}"#)?
+    let calls: Vec<u64> = Vec.new()
+    let res = run_task(task, |step| {
+        calls.push(calls.len() + 1)
+        if calls.len() == 1 {
+            Exec { exit_code: -1, stdout: "", stderr: "", elapsed_ms: 1500, timed_out: true }
+        } else {
+            Exec { exit_code: 0, stdout: "ok", stderr: "", elapsed_ms: 20, timed_out: false }
+        }
+    })
+    assert res.ok
+    assert res.log.len() == 2
+    assert res.log[0].status == "timeout"
+    assert res.log[0].timed_out
+    assert res.log[1].status == "ok"
 }

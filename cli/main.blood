@@ -25,9 +25,9 @@ fn run_demo() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let res = blood_task_runner.run_task(task, |step| {
         attempts.push(attempts.len() + 1)
         if step.name == "build" && attempts.len() == 1 {
-            blood_task_runner.Exec { exit_code: 7, stdout: "", stderr: "transient", elapsed_ms: 4 }
+            blood_task_runner.Exec { exit_code: 7, stdout: "", stderr: "transient", elapsed_ms: 4, timed_out: false }
         } else {
-            blood_task_runner.Exec { exit_code: 0, stdout: "ok", stderr: "", elapsed_ms: 2 }
+            blood_task_runner.Exec { exit_code: 0, stdout: "ok", stderr: "", elapsed_ms: 2, timed_out: false }
         }
     })
     print_log(res.log)?
