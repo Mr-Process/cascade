@@ -1,0 +1,10 @@
+// Copyright (c) 2026 NovaTerra Ventures LLC
+// SPDX-License-Identifier: MIT
+
+Package {
+    name: "blood_task_runner_cli"
+    entry: "blood_task_runner_cli.main"
+    deps: [
+        Dep { name: "blood_task_runner", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

@@ -1,0 +1,73 @@
+// Copyright (c) 2026 NovaTerra Ventures LLC
+// SPDX-License-Identifier: MIT
+
+/// `blood-task-runner` CLI: run TASK.json [LOG.jsonl], demo.
+namespace blood_task_runner_cli
+
+fn write_line(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${s}\n")?
+}
+
+fn print_log(log: Vec<blood_task_runner.StepLogRecord>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    for r in log {
+        if r.status == "skipped" {
+            write_line("SKIP ${r.step}")?
+        } else {
+            let tail = if r.status == "ok" { "ok".clone() } else if r.attempt < r.max_attempts { "retrying".clone() } else { "failed".clone() }
+            write_line("${r.step} attempt ${r.attempt}/${r.max_attempts}: exit ${r.exit_code} (${r.elapsed_ms} ms) ${tail}")?
+        }
+    }
+}
+
+fn run_demo() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let task = blood_task_runner.parse_task(r#"{"name":"demo","steps":[{"name":"build","command":"x","retries":2},{"name":"test","command":"y"}]}"#) ?? return
+    let attempts: Vec<u64> = Vec.new()
+    let res = blood_task_runner.run_task(task, |step| {
+        attempts.push(attempts.len() + 1)
+        if step.name == "build" && attempts.len() == 1 {
+            blood_task_runner.Exec { exit_code: 7, stdout: "", stderr: "transient", elapsed_ms: 4 }
+        } else {
+            blood_task_runner.Exec { exit_code: 0, stdout: "ok", stderr: "", elapsed_ms: 2 }
+        }
+    })
+    print_log(res.log)?
+    write_line("result: ${if res.ok { "ok" } else { "failed" }}")?
+}
+
+fn run_task_file(path: str, log_path: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let text = std.sys.Fs.read_text(path)?
+    let task = blood_task_runner.parse_task(text)?
+    let res = blood_task_runner.run_task(task, blood_task_runner.exec_real)
+    print_log(res.log)?
+    write_line("result: ${if res.ok { "ok" } else { "failed" }}  steps logged: ${res.log.len()}")?
+    if log_path != "" {
+        let bytes: [u8] = blood_task_runner.log_text(res.log)
+        std.sys.Fs.write_atomic(log_path, bytes)?
+        write_line("log: ${log_path}")?
+    }
+}
+
+pub fn main() needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 {
+            write_line("usage: blood-task-runner run TASK.json [LOG.jsonl] | demo")?
+            return
+        }
+        let cmd = args[0].clone()
+        if cmd == "demo" {
+            run_demo()?
+            return
+        }
+        if cmd == "run" {
+            if args.len() < 2 {
+                write_line("usage: blood-task-runner run TASK.json [LOG.jsonl]")?
+                return
+            }
+            let log_path = if args.len() > 2 { args[2].clone() } else { "".clone() }
+            run_task_file(args[1].clone(), log_path)?
+            return
+        }
+        write_line("unknown command: ${cmd}")?
+    }
+}

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 NovaTerra Ventures LLC
+// SPDX-License-Identifier: MIT
+
+/// `blood-task-runner`: a multi-step task runner with retries and a step log.
+Package {
+    name: "blood_task_runner"
+    version: "0.1.0"
+}

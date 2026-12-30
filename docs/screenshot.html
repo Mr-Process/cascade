@@ -1,0 +1,19 @@
+<html><body style="margin:0;background:#2a1024"><pre style="margin:0;padding:22px;color:#fce7f3;font:14px/1.45 Menlo,monospace;white-space:pre-wrap">$ blood check
+ok: check
+
+$ blood test
+ok listed=0 picked=5 executed=5 passed=5 failed=0 skipped=0 refused=0
+
+$ ./blood_task_runner_cli demo
+build attempt 1/3: exit 7 (4 ms) retrying
+build attempt 2/3: exit 0 (2 ms) ok
+test attempt 1/1: exit 0 (2 ms) ok
+result: ok
+
+$ ./blood_task_runner_cli run demo-task.json demo-steps.jsonl
+prepare attempt 1/1: exit 0 (20 ms) ok
+flaky-build attempt 1/3: exit 3 (30 ms) retrying
+flaky-build attempt 2/3: exit 0 (17 ms) ok
+verify attempt 1/1: exit 0 (11 ms) ok
+result: ok  steps logged: 4
+log: demo-steps.jsonl</pre></body></html>

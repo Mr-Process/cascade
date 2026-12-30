@@ -1,0 +1,4 @@
+{"task":"cascade-demo","step":"prepare","attempt":1,"max_attempts":1,"status":"ok","exit_code":0,"elapsed_ms":20,"stdout":"preparing workspace\n","stderr":""}
+{"task":"cascade-demo","step":"flaky-build","attempt":1,"max_attempts":3,"status":"failed","exit_code":3,"elapsed_ms":30,"stdout":"cache-miss\n","stderr":""}
+{"task":"cascade-demo","step":"flaky-build","attempt":2,"max_attempts":3,"status":"ok","exit_code":0,"elapsed_ms":17,"stdout":"cache-hit\n","stderr":""}
+{"task":"cascade-demo","step":"verify","attempt":1,"max_attempts":1,"status":"ok","exit_code":0,"elapsed_ms":11,"stdout":"all green\n","stderr":""}
